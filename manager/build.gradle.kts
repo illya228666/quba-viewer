@@ -174,6 +174,12 @@ kotlin {
             implementation("org.jsoup:jsoup:1.17.2")
         }
 
+        val desktopTest by getting {
+            dependencies {
+                implementation(kotlin("test-junit"))
+            }
+        }
+
         desktopMain.dependencies {
             implementation(compose.desktop.currentOs)
             implementation(libs.kotlinx.coroutines.swing)

@@ -20,6 +20,7 @@ package de.openindex.zugferd.manager.utils
 import de.openindex.zugferd.manager.APP_LOGGER
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 import org.mustangproject.ZUGFeRD.ZUGFeRDVisualizer
 import java.io.ByteArrayInputStream
 
@@ -97,8 +98,41 @@ internal fun postProcessInvoiceHtml(rawHtml: String, source: InvoiceSource): Str
     val doc = Jsoup.parse(rawHtml)
     doc.head().appendElement("style").appendText(CUSTOM_VISUALIZATION_CSS)
     addBusinessTermIds(doc)
+    addLineDeliveryDetails(doc)
     linkAttachments(doc, source)
     return doc.outerHtml()
+}
+
+/**
+ * Mustang's CII visualization exposes these line-level delivery terms only inside the
+ * collapsed line details. Copy their already localized values into the visible item
+ * metadata, using exact business term ids rather than label text or line numbers.
+ */
+private fun addLineDeliveryDetails(doc: Document) {
+    val labels = when (doc.selectFirst("html")?.attr("lang")) {
+        "de" -> listOf("Lieferscheinnummer", "Liefer-/Leistungsdatum", "Lieferscheindatum")
+        "fr" -> listOf("Numéro du bon de livraison", "Date de livraison effective", "Date du bon de livraison")
+        else -> listOf("Delivery note number", "Actual delivery date", "Delivery note issue date")
+    }
+    val terms = listOf("BT-X-92", "BT-X-85", "BT-X-94").zip(labels).toMap()
+
+    for (row in doc.select("tr.line")) {
+        // A missing reason code is also an ordinary invoice line, not a GROUP.
+        if (row.classNames().any { it != "line" && it != "detail" }) continue
+        val details = row.selectFirst("td.wide > details.ldet") ?: continue
+
+        for (field in details.select("div.f")) {
+            val term = field.selectFirst("span.k > span.bt") ?: continue
+            val label = terms[term.text()] ?: continue
+            val value = field.selectFirst("span.v")?.text()?.takeIf { it.isNotBlank() } ?: continue
+
+            val metadata = Element("div").addClass("imeta").addClass("delivery-detail")
+            metadata.appendElement("span").addClass("k").text("$label: ")
+            metadata.appendText(value)
+            metadata.appendChild(term.clone())
+            details.before(metadata)
+        }
+    }
 }
 
 /**
